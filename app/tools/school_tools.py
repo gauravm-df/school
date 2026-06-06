@@ -327,127 +327,96 @@ def fetch_class_students_performance(
     term_text: str = "",
     subject_name: str = "total"
 ):
-    """Fetch marks/performance of all students enrolled in a particular class."""
+    """Fetch performance of all students enrolled in a particular class."""
 
-    term_clean = normalize(term_text)
+    students_query = """
+        SELECT DISTINCT
+            u."id" AS student_id,
+            CONCAT(u."firstName", ' ', u."lastName") AS student_name,
+            u."email",
+            u."role"::text,
+            ce."classId" AS class_id,
+            ci."class_name",
+            ce."sectionId" AS section_id
+        FROM public."ClassEnrollments" ce
+        JOIN public."UserInfo" u
+            ON u."id" = ce."studentId"
+           AND u."clientId" = ce."clientId"
+        LEFT JOIN public."ClassInfo" ci
+            ON ci."id" = ce."classId"
+           AND ci."clientId" = ce."clientId"
+        WHERE ce."clientId" = %s
+          AND ce."classId" = %s
+          AND u."role"::text ILIKE 'student'
+        ORDER BY student_name;
+    """
 
-    if term_clean in [
-        "all",
-        "allterms",
-        "allavailableterms",
-        "complete",
-        "completemarks",
-        "full",
-        "fullreport",
-        "overall",
-        "overallperformance",
-        "overallreport",
-        "allexams",
-        "allexammarks"
-    ]:
-        terms = fetch_terms_by_school_and_class.invoke({
-            "client_id": client_id,
-            "class_id": int(class_id)
-        })
-    elif term_clean:
-        term = resolve_term.invoke({
-            "client_id": client_id,
-            "class_id": int(class_id),
-            "term_text": term_text
-        })
-        terms = [term] if term else []
-    else:
-        term = resolve_term.invoke({
-            "client_id": client_id,
-            "class_id": int(class_id),
-            "term_text": ""
-        })
-        terms = [term] if term else []
+    students = run_query(students_query, (client_id, int(class_id)))
 
-    if not terms:
+    if not students:
         return {
             "success": False,
-            "message": f"No term found for class {class_id}.",
+            "message": f"No students enrolled in class {class_id}.",
             "marks": []
         }
 
     results = []
     subject_key = normalize(subject_name)
 
-    for term in terms:
-        rows = run_query(
+    for student in students:
+        marks_rows = run_query(
             """
-            SELECT DISTINCT
-                u."id" AS student_id,
-                CONCAT(u."firstName", ' ', u."lastName") AS student_name,
-                u."email",
-                u."role"::text,
-                ce."classId" AS class_id,
-                ci."class_name",
-                ce."sectionId" AS section_id,
+            SELECT
                 r."id" AS result_id,
+                r."student_id",
+                r."client_id",
+                r."session_id",
                 r."term_id",
                 r."total_marks",
                 r."obtained_marks",
                 r."percentage",
                 r."result_status",
                 r."result_json"
-            FROM public."ClassEnrollments" ce
-            JOIN public."UserInfo" u
-                ON u."id" = ce."studentId"
-               AND u."clientId" = ce."clientId"
-            LEFT JOIN public."ClassInfo" ci
-                ON ci."id" = ce."classId"
-               AND ci."clientId" = ce."clientId"
-            LEFT JOIN public."StudentExamResults" r
-                ON r."student_id" = u."id"
-               AND r."client_id" = ce."clientId"
-               AND r."term_id" = %s
-            WHERE ce."clientId" = %s
-              AND ce."classId" = %s
-              AND u."role"::text ILIKE 'student'
-            ORDER BY student_name;
+            FROM public."StudentExamResults" r
+            WHERE r."client_id" = %s
+              AND r."student_id" = %s
+            ORDER BY r."id" DESC;
             """,
             (
-                term["term_id"],
                 client_id,
-                int(class_id)
+                student["student_id"]
             )
         )
 
-        for row in rows:
-            if not row.get("result_id"):
-                results.append({
-                    "student_id": row["student_id"],
-                    "student_name": row["student_name"],
-                    "email": row["email"],
-                    "class_id": row["class_id"],
-                    "class_name": row["class_name"],
-                    "section_id": row["section_id"],
-                    "term_id": term["term_id"],
-                    "term_name": term["term_name"],
-                    "term_short_code": term.get("term_short_code"),
-                    "message": "No marks found for this term."
-                })
-                continue
+        if not marks_rows:
+            results.append({
+                "student_id": student["student_id"],
+                "student_name": student["student_name"],
+                "email": student["email"],
+                "class_id": student["class_id"],
+                "class_name": student["class_name"],
+                "section_id": student["section_id"],
+                "message": "Student is enrolled, but no marks found."
+            })
+            continue
 
+        for row in marks_rows:
             if subject_key in ["total", "overall", "all", ""]:
                 results.append({
                     "result_id": row["result_id"],
-                    "student_id": row["student_id"],
-                    "student_name": row["student_name"],
-                    "email": row["email"],
-                    "class_id": row["class_id"],
-                    "class_name": row["class_name"],
-                    "section_id": row["section_id"],
-                    "term_id": term["term_id"],
-                    "term_name": term["term_name"],
-                    "term_short_code": term.get("term_short_code"),
+                    "student_id": student["student_id"],
+                    "student_name": student["student_name"],
+                    "email": student["email"],
+                    "class_id": student["class_id"],
+                    "class_name": student["class_name"],
+                    "section_id": student["section_id"],
+                    "term_id": row["term_id"],
                     "total_marks": row["total_marks"],
                     "obtained_marks": row["obtained_marks"],
                     "percentage": row["percentage"],
                     "result_status": row["result_status"],
                 })
+
             else:
                 subjects = (row["result_json"] or {}).get("subjects", {})
 
@@ -455,15 +424,13 @@ def fetch_class_students_performance(
                     if normalize(db_subject) == subject_key or subject_key in normalize(db_subject):
                         results.append({
                             "result_id": row["result_id"],
-                            "student_id": row["student_id"],
-                            "student_name": row["student_name"],
-                            "email": row["email"],
-                            "class_id": row["class_id"],
-                            "class_name": row["class_name"],
-                            "section_id": row["section_id"],
-                            "term_id": term["term_id"],
-                            "term_name": term["term_name"],
-                            "term_short_code": term.get("term_short_code"),
+                            "student_id": student["student_id"],
+                            "student_name": student["student_name"],
+                            "email": student["email"],
+                            "class_id": student["class_id"],
+                            "class_name": student["class_name"],
+                            "section_id": student["section_id"],
+                            "term_id": row["term_id"],
                             "subject": db_subject,
                             "obtained": clean_value(data.get("obtained")),
                             "total": clean_value(data.get("total")),
@@ -477,15 +444,77 @@ def fetch_class_students_performance(
     ]
 
     return {
-        "success": bool(results),
+        "success": True,
         "client_id": client_id,
         "class_id": int(class_id),
         "subject": subject_name,
-        "searched_terms": terms,
-        "total_students": len(results),
+        "total_enrolled_students": len(students),
+        "total_records": len(results),
         "average_percentage": round(sum(percentages) / len(percentages), 2) if percentages else 0,
         "marks": results
     }
+@tool
+def fetch_students_by_school_and_class(
+    client_id: str,
+    class_id: int,
+    student_name: str = ""
+):
+    """Fetch students enrolled in a particular class. Can also search student by name."""
+
+    name_filter = student_name.strip()
+
+    query = """
+        SELECT DISTINCT
+            u."id" AS student_id,
+            u."firstName",
+            u."lastName",
+            CONCAT(u."firstName", ' ', u."lastName") AS student_name,
+            u."email",
+            u."mobileno",
+            u."role"::text AS role,
+            ce."classId" AS class_id,
+            ci."class_name",
+            ce."sectionId" AS section_id,
+            u."clientId" AS client_id
+        FROM public."ClassEnrollments" ce
+        JOIN public."UserInfo" u
+            ON u."id" = ce."studentId"
+           AND u."clientId" = ce."clientId"
+        LEFT JOIN public."ClassInfo" ci
+            ON ci."id" = ce."classId"
+           AND ci."clientId" = ce."clientId"
+        WHERE ce."clientId" = %s
+          AND ce."classId" = %s
+          AND u."role"::text ILIKE 'student'
+          AND (
+                %s = ''
+                OR CONCAT(u."firstName", ' ', u."lastName") ILIKE %s
+                OR u."firstName" ILIKE %s
+                OR u."lastName" ILIKE %s
+              )
+        ORDER BY
+            ce."classId" ASC,
+            ce."sectionId" ASC,
+            u."firstName" ASC,
+            u."lastName" ASC,
+            u."id" ASC;
+    """
+
+    rows = run_query(
+        query,
+        (
+            client_id,
+            int(class_id),
+            name_filter,
+            f"%{name_filter}%",
+            f"%{name_filter}%",
+            f"%{name_filter}%"
+        )
+    )
+
+    return rows
+
+
 @tool
 def fetch_subjects_by_school_and_class(client_id: str, class_id: int):
     """

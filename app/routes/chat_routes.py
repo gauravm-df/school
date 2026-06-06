@@ -1,3 +1,6 @@
+import json
+import ast
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -9,6 +12,36 @@ router = APIRouter(prefix="/api", tags=["Chat"])
 
 class ChatRequest(BaseModel):
     message: str
+
+
+def parse_tool_content(content):
+    if isinstance(content, dict):
+        return content
+
+    if not isinstance(content, str):
+        return content
+
+    try:
+        return json.loads(content)
+    except Exception:
+        pass
+
+    try:
+        return ast.literal_eval(content)
+    except Exception:
+        return content
+
+
+def get_tool_answer(messages):
+    for msg in reversed(messages):
+        msg_type = getattr(msg, "type", "")
+        tool_name = getattr(msg, "name", "")
+
+        if msg_type == "tool" or tool_name:
+            content = getattr(msg, "content", "")
+            return parse_tool_content(content)
+
+    return None
 
 
 def format_answer(answer):
@@ -73,13 +106,18 @@ def format_answer(answer):
 
         lines = [
             f"🏫 School: {answer.get('school')}",
+            f"🏛 Class ID: {answer.get('class_id', 'N/A')}",
             f"👨‍🎓 Total Students: {len(students)}",
-            ""
+            "",
+            "Students:"
         ]
 
-        for idx, student in enumerate(students[:50], start=1):
+        for idx, student in enumerate(students, start=1):
             lines.append(
-                f"{idx}. {student.get('student_name', 'Unknown Student')}"
+                f"{idx}. {student.get('student_name', 'Unknown Student')} "
+                f"| Email: {student.get('email', 'N/A')} "
+                f"| Mobile: {student.get('mobileno', 'N/A')} "
+                f"| Section: {student.get('section_id', 'N/A')}"
             )
 
         return "\n".join(lines)
@@ -145,22 +183,6 @@ def format_answer(answer):
 
         return "\n".join(lines)
 
-    # Rankings
-    if "students" in answer and "subject" in answer:
-        students = answer.get("students", [])
-
-        lines = [
-            f"🏆 Rankings - {answer.get('subject')}",
-            ""
-        ]
-
-        for idx, student in enumerate(students[:20], start=1):
-            lines.append(
-                f"{idx}. {student.get('student_name')}"
-            )
-
-        return "\n".join(lines)
-
     # Marks
     if "marks" in answer:
         marks = answer.get("marks", [])
@@ -169,15 +191,19 @@ def format_answer(answer):
             return "No marks found."
 
         lines = [
+            f"🏫 School: {answer.get('school', 'N/A')}",
+            f"🏛 Class ID: {answer.get('class_id', 'N/A')}",
             f"📊 Subject: {answer.get('subject')}",
             f"👨‍🎓 Records: {len(marks)}",
             ""
         ]
 
-        for mark in marks[:20]:
+        for idx, mark in enumerate(marks[:50], start=1):
             lines.append(
-                f"{mark.get('student_name')} - "
-                f"{mark.get('obtained_marks', mark.get('obtained'))}"
+                f"{idx}. {mark.get('student_name')} - "
+                f"Obtained: {mark.get('obtained_marks', mark.get('obtained', 'N/A'))} "
+                f"| Total: {mark.get('total_marks', mark.get('total', 'N/A'))} "
+                f"| Percentage: {mark.get('percentage', 'N/A')}"
             )
 
         return "\n".join(lines)
@@ -203,12 +229,16 @@ def chat(req: ChatRequest):
                 "answer": "No response generated."
             }
 
-        final_msg = messages[-1]
+        tool_answer = get_tool_answer(messages)
 
-        answer = getattr(final_msg, "content", "")
+        if tool_answer is not None:
+            answer = tool_answer
+        else:
+            final_msg = messages[-1]
+            answer = getattr(final_msg, "content", "")
 
-        if not answer:
-            answer = str(final_msg)
+            if not answer:
+                answer = str(final_msg)
 
         answer = format_answer(answer)
 

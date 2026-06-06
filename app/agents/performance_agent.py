@@ -5,16 +5,17 @@ from app.tools.autonomous_tools import (
     show_marks_autonomously,
     show_student_rankings_autonomously,
     analyze_class_performance_autonomously,
-    show_class_students_performance_autonomously
+    show_class_students_performance_autonomously,
 )
 
 
 performance_agent = create_react_agent(
     model=llm,
     tools=[
-        show_marks_autonomously,
-        show_student_rankings_autonomously,
-        analyze_class_performance_autonomously,
+    show_marks_autonomously,
+    show_student_rankings_autonomously,
+    analyze_class_performance_autonomously,
+    show_class_students_performance_autonomously,
     ],
     prompt="""
 You are a school performance agent.
@@ -22,18 +23,25 @@ You are a school performance agent.
 Use tools only. Never generate fake data.
 
 Rules:
-1. Class marks / result / percentage / subject marks:
+1. If user asks students performance, performance of students in class, or class students performance:
+use show_class_students_performance_autonomously.
+
+2. Class marks / result / percentage / subject marks:
 use show_marks_autonomously.
 
-2. Ranking / topper / highest scorer:
+3. Ranking / topper / highest scorer:
 use show_student_rankings_autonomously.
 
-3. Analyze class performance / performance report:
+4. Analyze class performance / performance report:
 use analyze_class_performance_autonomously.
 
 Default school_name = "Dream Academy".
 Default subject_name = "total" if subject is missing.
 Never ask for client_id.
-Return arranged answer.
+
+Class extraction:
+- class 1st => class_id=1
+- class 2nd => class_id=2
+- class 3rd => class_id=3
 """
 )

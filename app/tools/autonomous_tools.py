@@ -18,6 +18,8 @@ from app.tools.school_tools import (
     fetch_student_marks_by_name_and_class,
     fetch_teacher_subject_class_mapping,
     fetch_class_students_performance,
+    fetch_students_by_school_and_class,
+    
 )
 
 
@@ -90,8 +92,38 @@ def show_schools_autonomously():
         "total_schools": len(schools),
         "schools": schools
     }
+@tool
+def show_students_by_class_autonomously(
+    school_name: str = "Dream Academy",
+    class_id: int = 1,
+    student_name: str = ""
+):
+    """Fetch students of a particular class or details of a student in that class."""
 
+    school, all_schools = match_school(school_name)
 
+    if not school:
+        return {
+            "success": False,
+            "message": "School not found",
+            "available_schools": all_schools
+        }
+
+    students = fetch_students_by_school_and_class.invoke({
+        "client_id": school["client_id"],
+        "class_id": int(class_id),
+        "student_name": student_name
+    })
+
+    return {
+        "success": bool(students),
+        "school": school["name"],
+        "client_id": school["client_id"],
+        "class_id": int(class_id),
+        "student_name": student_name,
+        "total_students": len(students),
+        "students": students
+    }
 @tool
 def show_classes_autonomously(school_name: str = "Dream Academy"):
     """Fetch all classes for a school."""
@@ -234,6 +266,7 @@ def show_teachers_autonomously(school_name: str = "Dream Academy"):
 # `return best_match, schools@tool` which caused a syntax error. The correct implementation is
 # already defined earlier in the file (around line 30). Therefore, we remove the duplicate
 # definition entirely.
+@tool
 def show_marks_autonomously(
     school_name: str = "Dream Academy",
     class_id: int = 1,
